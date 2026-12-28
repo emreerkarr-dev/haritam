@@ -1,0 +1,823 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>3D AI Sürüş Navigasyonu - 1m Pusula Kamera</title>
+
+  <!-- Mapbox GL JS v3 -->
+  <link href="https://api.mapbox.com/mapbox-gl-js/v3.9.4/mapbox-gl.css" rel="stylesheet" />
+  <script src="https://api.mapbox.com/mapbox-gl-js/v3.9.4/mapbox-gl.js"></script>
+
+  <!-- Three.js (3D Araba Modeli İçin) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body, html { width: 100%; height: 100%; overflow: hidden; background: #07090d; color: #fff; touch-action: none; }
+    #map { width: 100%; height: 100%; }
+
+    .gta-vignette {
+      position: fixed; inset: 0; pointer-events: none; z-index: 5;
+      background: radial-gradient(circle at 50% 62%, transparent 46%, rgba(0, 0, 0, 0.65) 100%);
+      transition: opacity 0.35s ease;
+    }
+
+    .hud-top {
+      position: absolute; top: 14px; left: 14px; right: 14px;
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start;
+      gap: 10px; pointer-events: none; z-index: 10;
+    }
+    .panel {
+      pointer-events: auto;
+      background: rgba(10, 14, 22, 0.82);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 14px; padding: 7px 9px;
+      display: flex; gap: 6px; align-items: center;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+    }
+    .btn {
+      background: rgba(255,255,255,0.08); border: none; color: #e2e8f0;
+      padding: 7px 10px; border-radius: 9px; font-size: 12px; font-weight: 700;
+      cursor: pointer; transition: all 0.2s ease; white-space: nowrap;
+    }
+    .btn:hover { background: rgba(255,255,255,0.18); }
+    .btn.active { background: #22c55e; color: #052e16; box-shadow: 0 0 14px rgba(34,197,94,0.45); }
+    .btn.blue.active { background: #3b82f6; color: #fff; box-shadow: 0 0 14px rgba(59,130,246,0.55); }
+    .btn.amber.active { background: #f59e0b; color: #1c1917; box-shadow: 0 0 14px rgba(245,158,11,0.5); }
+    .btn.danger { background: rgba(239,68,68,0.22); color: #fca5a5; }
+
+    .search-input {
+      background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.18);
+      color: #fff; border-radius: 9px; padding: 7px 11px; font-size: 12.5px;
+      width: 190px; outline: none;
+    }
+    .search-input::placeholder { color: #94a3b8; }
+
+    .orbit-controls {
+      position: absolute; right: 16px; top: 50%; transform: translateY(-50%);
+      display: flex; flex-direction: column; gap: 8px; z-index: 12;
+      background: rgba(10, 14, 22, 0.82); backdrop-filter: blur(14px);
+      border: 1px solid rgba(255,255,255,0.14); border-radius: 16px; padding: 8px;
+      box-shadow: 0 12px 30px rgba(0,0,0,0.55);
+    }
+    .orbit-btn {
+      width: 40px; height: 40px; border-radius: 11px; border: none;
+      background: rgba(255,255,255,0.09); color: #fff; font-size: 14px; font-weight: 800;
+      cursor: pointer; display: flex; align-items: center; justify-content: center;
+    }
+    .orbit-btn:hover { background: rgba(255,255,255,0.2); }
+    .orbit-btn.active { background: #f59e0b; color: #1c1917; }
+    .orbit-meta {
+      text-align: center; font-size: 10px; font-weight: 800; color: #94a3b8;
+      line-height: 1.25; padding: 2px 0; font-variant-numeric: tabular-nums;
+    }
+
+    .hud-bottom {
+      position: absolute; bottom: 18px; left: 18px; right: 18px;
+      display: flex; justify-content: space-between; align-items: flex-end;
+      pointer-events: none; z-index: 10; gap: 12px;
+    }
+
+    .gta-radar-wrap {
+      pointer-events: auto;
+      position: relative;
+      width: 150px; height: 150px;
+      border-radius: 50%;
+      border: 4px solid #f8fafc;
+      box-shadow: 0 0 0 3px rgba(0,0,0,0.75), 0 14px 35px rgba(0,0,0,0.7);
+      overflow: hidden;
+      background: #0b1120;
+    }
+    #radar-canvas { width: 100%; height: 100%; display: block; }
+    .radar-north {
+      position: absolute; top: 5px; left: 50%; transform: translateX(-50%);
+      font-size: 10px; font-weight: 900; color: #ef4444;
+      text-shadow: 0 1px 3px rgba(0,0,0,0.9);
+    }
+
+    .hud-right { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+    .route-card {
+      pointer-events: auto;
+      background: rgba(10, 14, 22, 0.88);
+      backdrop-filter: blur(14px);
+      border-left: 4px solid #22c55e;
+      border-radius: 14px; padding: 10px 16px;
+      display: none; gap: 16px; align-items: center;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.55);
+    }
+    .route-stat { display: flex; flex-direction: column; }
+    .route-stat .val { font-size: 18px; font-weight: 900; color: #4ade80; }
+    .route-stat .lbl { font-size: 10px; color: #94a3b8; text-transform: uppercase; }
+
+    .telemetry-row { display: flex; gap: 8px; align-items: stretch; }
+    .compass-card {
+      pointer-events: auto;
+      background: rgba(10, 14, 22, 0.88);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(255,255,255,0.16);
+      border-radius: 18px; padding: 10px 14px;
+      display: flex; flex-direction: column; justify-content: center; align-items: center; min-width: 78px;
+    }
+    .compass-dir { font-size: 18px; font-weight: 900; color: #38bdf8; line-height: 1.05; }
+    .compass-deg { font-size: 10px; font-weight: 700; color: #94a3b8; margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+    .speed-card {
+      pointer-events: auto;
+      background: rgba(10, 14, 22, 0.88);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(255,255,255,0.16);
+      border-radius: 18px; padding: 10px 20px;
+      display: flex; align-items: baseline; gap: 8px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.55);
+    }
+    .speed-value { font-size: 40px; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
+    .speed-unit { font-size: 11px; font-weight: 800; color: #94a3b8; }
+
+    #token-overlay {
+      position: fixed; inset: 0; background: rgba(8, 10, 14, 0.94);
+      display: none; justify-content: center; align-items: center; z-index: 999; padding: 20px;
+    }
+    .token-box {
+      background: #141821; border: 1px solid rgba(255,255,255,0.15);
+      border-radius: 20px; padding: 24px; max-width: 440px; width: 100%; text-align: center;
+    }
+    .token-box h2 { font-size: 18px; margin-bottom: 10px; }
+    .token-box p { font-size: 13px; color: #94a3b8; line-height: 1.5; margin-bottom: 16px; }
+    .token-box input {
+      width: 100%; padding: 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.2);
+      background: #0b0d12; color: #fff; margin-bottom: 12px; font-size: 13px;
+    }
+    .token-box button {
+      width: 100%; padding: 12px; border-radius: 10px; border: none;
+      background: #22c55e; color: #052e16; font-weight: 800; cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="map"></div>
+  <div class="gta-vignette" id="vignette"></div>
+
+  <div class="hud-top">
+    <div class="panel">
+      <input type="text" id="dest-input" class="search-input" placeholder="Hedef ara (ör. Mardin Kalesi)..." onkeypress="if(event.key==='Enter') searchAndRoute()" />
+      <button class="btn blue active" onclick="searchAndRoute()">Rota</button>
+      <button class="btn danger" id="btn-clear-route" style="display:none;" onclick="clearRoute()">✕</button>
+    </div>
+
+    <div class="panel">
+      <button class="btn active" id="cam-bumper" onclick="setCameraMode('bumper', this)">1m Arka</button>
+      <button class="btn" id="cam-gta" onclick="setCameraMode('gta', this)">GTA Takip</button>
+      <button class="btn" id="cam-cine" onclick="setCameraMode('cine', this)">Sinematik</button>
+      <button class="btn" id="cam-top" onclick="setCameraMode('top', this)">Harita</button>
+      <button class="btn amber" id="btn-orbit-auto" onclick="toggleAutoOrbit()">360° Tur</button>
+      <button class="btn" onclick="resetOrbit()">Merkele</button>
+    </div>
+
+    <div class="panel">
+      <button class="btn" onclick="setLight('dawn', this)">Şafak</button>
+      <button class="btn active" onclick="setLight('day', this)">Gündüz</button>
+      <button class="btn" onclick="setLight('dusk', this)">Akşam</button>
+      <button class="btn" onclick="setLight('night', this)">Gece</button>
+    </div>
+
+    <div class="panel">
+      <button class="btn" id="btn-compass" onclick="toggleCompass()">🧭 Pusula</button>
+      <button class="btn" id="btn-sim" onclick="toggleSimulation()">▶ Sürüş</button>
+      <button class="btn" id="btn-gps" onclick="toggleGPS()">📍 GPS</button>
+    </div>
+  </div>
+
+  <div class="orbit-controls">
+    <button class="orbit-btn" title="Yakınlaştır" onclick="zoomOrbit(-0.8)">+</button>
+    <div class="orbit-meta" id="dist-label">1.0m</div>
+    <button class="orbit-btn" title="Uzaklaştır" onclick="zoomOrbit(2.5)">−</button>
+    <button class="orbit-btn" title="Sola Döndür" onclick="rotateOrbit(-25)">↺</button>
+    <div class="orbit-meta" id="yaw-label">0°</div>
+    <button class="orbit-btn" title="Sağa Döndür" onclick="rotateOrbit(25)">↻</button>
+  </div>
+
+  <div class="hud-bottom">
+    <div class="gta-radar-wrap">
+      <canvas id="radar-canvas" width="300" height="300"></canvas>
+      <div class="radar-north">K</div>
+    </div>
+
+    <div class="hud-right">
+      <div class="route-card" id="route-card">
+        <div class="route-stat">
+          <span class="val" id="route-time">--</span>
+          <span class="lbl">Süre</span>
+        </div>
+        <div class="route-stat">
+          <span class="val" id="route-dist">--</span>
+          <span class="lbl">Mesafe</span>
+        </div>
+      </div>
+
+      <div class="telemetry-row">
+        <div class="compass-card">
+          <span class="compass-dir" id="compass-dir">K</span>
+          <span class="compass-deg" id="compass-deg">0°</span>
+        </div>
+
+        <div class="speed-card">
+          <div class="speed-value" id="speed">0</div>
+          <div class="speed-unit">KM/S</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="token-overlay">
+    <div class="token-box">
+      <h2>Mapbox Token Gerekli</h2>
+      <p>3D binalar, 1m arka kamera ve pusula navigasyonu için ücretsiz <b>Mapbox Public Token</b> (pk.ey...) girmen gerekiyor.</p>
+      <input type="text" id="token-input" placeholder="pk.eyJ1Ijoi..." />
+      <button onclick="saveToken()">Başlat</button>
+    </div>
+  </div>
+
+  <script>
+    let MAPBOX_TOKEN = localStorage.getItem('custom_nav_mapbox_token') || 'BURAYA_MAPBOX_TOKEN_YAZ';
+
+    let map;
+    let currentPos = [40.7350, 37.3129]; // Mardin Artuklu
+    let currentBearing = 0;
+    let turnRate = 0;
+    let currentSpeedKmh = 0;
+    let lightMode = 'day';
+    let cameraMode = 'bumper'; // 'bumper' | 'gta' | 'cine' | 'top'
+    let cineAngle = 0;
+
+    let orbitYaw = 0;
+    let orbitPitchOffset = 0;
+    let cameraDistanceMeters = 1.0; // Varsayılan takip mesafesi: 1 metre
+    let autoOrbit = false;
+    let userManualPauseUntil = 0;
+
+    let routeCoords = [];
+    let routeStepIndex = 0;
+    let simInterval = null;
+    let gpsWatchId = null;
+    let compassActive = false;
+    let compassHandler = null;
+    let destMarker = null;
+
+    let carGroup = null;
+    let headlightMeshes = [];
+
+    function initMap() {
+      if (!MAPBOX_TOKEN || MAPBOX_TOKEN === 'BURAYA_MAPBOX_TOKEN_YAZ') {
+        document.getElementById('token-overlay').style.display = 'flex';
+        return;
+      }
+
+      mapboxgl.accessToken = MAPBOX_TOKEN;
+      map = new mapboxgl.Map({
+        container: 'map',
+        style: 'mapbox://styles/mapbox/standard',
+        center: offsetCoord(currentPos, currentBearing + 180, cameraDistanceMeters),
+        zoom: distanceToZoom(cameraDistanceMeters),
+        pitch: 82,
+        bearing: currentBearing,
+        antialias: true
+      });
+
+      map.on('style.load', () => {
+        map.setConfigProperty('basemap', 'lightPreset', lightMode);
+        add3DCarLayer();
+        setupRouteLayer();
+      });
+
+      bindOrbitGestures();
+      updateOrbitLabels();
+      requestAnimationFrame(orbitLoop);
+      requestAnimationFrame(drawRadar);
+    }
+
+    function saveToken() {
+      const val = document.getElementById('token-input').value.trim();
+      if (!val.startsWith('pk.')) return alert('Geçerli bir Mapbox Public Token (pk.) gir.');
+      localStorage.setItem('custom_nav_mapbox_token', val);
+      MAPBOX_TOKEN = val;
+      document.getElementById('token-overlay').style.display = 'none';
+      initMap();
+    }
+
+    function offsetCoord(lngLat, bearingDeg, meters) {
+      const R = 6378137;
+      const brng = (bearingDeg * Math.PI) / 180;
+      const lat1 = (lngLat[1] * Math.PI) / 180;
+      const lon1 = (lngLat[0] * Math.PI) / 180;
+      const dByR = meters / R;
+
+      const lat2 = Math.asin(
+        Math.sin(lat1) * Math.cos(dByR) +
+        Math.cos(lat1) * Math.sin(dByR) * Math.cos(brng)
+      );
+      const lon2 = lon1 + Math.atan2(
+        Math.sin(brng) * Math.sin(dByR) * Math.cos(lat1),
+        Math.cos(dByR) - Math.sin(lat1) * Math.sin(lat2)
+      );
+      return [(lon2 * 180) / Math.PI, (lat2 * 180) / Math.PI];
+    }
+
+    function distanceToZoom(meters) {
+      const clamped = Math.max(0.5, Math.min(45, meters));
+      return 22.05 - Math.log2(clamped) * 1.45;
+    }
+
+    function updateOrbitLabels() {
+      document.getElementById('dist-label').textContent = `${cameraDistanceMeters.toFixed(1)}m`;
+      const normYaw = ((Math.round(orbitYaw) % 360) + 360) % 360;
+      document.getElementById('yaw-label').textContent = `${normYaw}°`;
+    }
+
+    function bindOrbitGestures() {
+      const container = map.getCanvasContainer();
+      let dragging = false;
+      let lastX = 0, lastY = 0;
+
+      const pauseAutoFollow = (ms = 4000) => {
+        userManualPauseUntil = performance.now() + ms;
+      };
+
+      container.addEventListener('pointerdown', (e) => {
+        if (cameraMode === 'top') return;
+        dragging = true;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        pauseAutoFollow(6000);
+      }, { passive: true });
+
+      window.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        const dx = e.clientX - lastX;
+        const dy = e.clientY - lastY;
+        lastX = e.clientX;
+        lastY = e.clientY;
+
+        orbitYaw = (orbitYaw - dx * 0.65) % 360;
+        orbitPitchOffset = Math.max(-32, Math.min(8, orbitPitchOffset + dy * 0.14));
+        updateOrbitLabels();
+        applyCameraFrame(0, true);
+      }, { passive: true });
+
+      window.addEventListener('pointerup', () => {
+        if (dragging) {
+          dragging = false;
+          pauseAutoFollow(4000);
+        }
+      });
+
+      container.addEventListener('wheel', (e) => {
+        if (cameraMode === 'top') return;
+        e.preventDefault();
+        pauseAutoFollow(4000);
+        cameraDistanceMeters = Math.max(0.5, Math.min(45, cameraDistanceMeters + e.deltaY * 0.015));
+        updateOrbitLabels();
+        applyCameraFrame(0, true);
+      }, { passive: false });
+    }
+
+    function zoomOrbit(deltaMeters) {
+      userManualPauseUntil = performance.now() + 4000;
+      cameraDistanceMeters = Math.max(0.5, Math.min(45, cameraDistanceMeters + deltaMeters));
+      updateOrbitLabels();
+      applyCameraFrame(180, true);
+    }
+
+    function rotateOrbit(deltaDeg) {
+      userManualPauseUntil = performance.now() + 4000;
+      orbitYaw = (orbitYaw + deltaDeg) % 360;
+      updateOrbitLabels();
+      applyCameraFrame(180, true);
+    }
+
+    function toggleAutoOrbit() {
+      autoOrbit = !autoOrbit;
+      document.getElementById('btn-orbit-auto').classList.toggle('active', autoOrbit);
+    }
+
+    function resetOrbit() {
+      autoOrbit = false;
+      document.getElementById('btn-orbit-auto').classList.remove('active');
+      orbitYaw = 0;
+      orbitPitchOffset = 0;
+      cameraDistanceMeters = cameraMode === 'gta' ? 16 : 1.0;
+      userManualPauseUntil = 0;
+      updateOrbitLabels();
+      applyCameraFrame(300, true);
+    }
+
+    function orbitLoop() {
+      if (autoOrbit && map && cameraMode !== 'top') {
+        orbitYaw = (orbitYaw + 0.55) % 360;
+        updateOrbitLabels();
+        applyCameraFrame(0, true);
+      }
+      requestAnimationFrame(orbitLoop);
+    }
+
+    function bearingToCardinal(deg) {
+      const dirs = ['K', 'KD', 'D', 'GD', 'G', 'GB', 'B', 'KB'];
+      return dirs[Math.round(((deg % 360) + 360) % 360 / 45) % 8];
+    }
+
+    function updateCompassUI(deg) {
+      const norm = ((deg % 360) + 360) % 360;
+      document.getElementById('compass-dir').textContent = bearingToCardinal(norm);
+      document.getElementById('compass-deg').textContent = `${Math.round(norm)}°`;
+    }
+
+    function shortestAngleDiff(from, to) {
+      return ((to - from + 540) % 360) - 180;
+    }
+
+    function applyHeading(newHeading, smoothFactor = 0.45) {
+      const norm = ((newHeading % 360) + 360) % 360;
+      const diff = shortestAngleDiff(currentBearing, norm);
+      turnRate = turnRate * 0.6 + diff * 0.4;
+      currentBearing = (currentBearing + diff * smoothFactor + 360) % 360;
+      updateCompassUI(currentBearing);
+    }
+
+    async function toggleCompass() {
+      const btn = document.getElementById('btn-compass');
+      if (compassActive) {
+        if (compassHandler) {
+          window.removeEventListener('deviceorientationabsolute', compassHandler, true);
+          window.removeEventListener('deviceorientation', compassHandler, true);
+          compassHandler = null;
+        }
+        compassActive = false;
+        btn.classList.remove('active');
+        btn.textContent = '🧭 Pusula';
+        return;
+      }
+
+      if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+        try {
+          const perm = await DeviceOrientationEvent.requestPermission();
+          if (perm !== 'granted') return alert('Pusula izni verilmedi.');
+        } catch (e) {
+          return alert('Pusula izni alınamadı: ' + e.message);
+        }
+      }
+
+      compassHandler = (event) => {
+        let heading = null;
+        if (typeof event.webkitCompassHeading === 'number' && !isNaN(event.webkitCompassHeading)) {
+          heading = event.webkitCompassHeading;
+        } else if (typeof event.alpha === 'number' && !isNaN(event.alpha)) {
+          heading = (360 - event.alpha) % 360;
+        }
+        if (heading === null) return;
+
+        const screenAngle = (window.screen?.orientation?.angle ?? window.orientation ?? 0);
+        heading = (heading + screenAngle + 360) % 360;
+
+        applyHeading(heading, 0.35);
+        if (!simInterval) applyCameraFrame(160);
+      };
+
+      window.addEventListener('deviceorientationabsolute', compassHandler, true);
+      window.addEventListener('deviceorientation', compassHandler, true);
+      compassActive = true;
+      btn.classList.add('active');
+      btn.textContent = '🧭 Aktif';
+    }
+
+    function setCameraMode(mode, btn) {
+      cameraMode = mode;
+      document.querySelectorAll('#cam-bumper, #cam-gta, #cam-cine, #cam-top').forEach(b => b.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+      if (mode === 'bumper') { cameraDistanceMeters = 1.0; orbitYaw = 0; orbitPitchOffset = 0; }
+      if (mode === 'gta') { cameraDistanceMeters = 16; orbitYaw = 0; orbitPitchOffset = -5; }
+      updateOrbitLabels();
+      applyCameraFrame(280, true);
+    }
+
+    function applyCameraFrame(duration = 200, force = false) {
+      if (!map) return;
+      if (!force && performance.now() < userManualPauseUntil && !autoOrbit) return;
+
+      if (cameraMode === 'top') {
+        map.easeTo({ center: currentPos, bearing: 0, pitch: 0, zoom: 16.5, duration });
+        return;
+      }
+
+      let yaw = orbitYaw;
+      let pitchBase = 82;
+      if (cameraMode === 'gta') pitchBase = 79;
+      if (cameraMode === 'cine') {
+        cineAngle = (cineAngle + 2.2) % 360;
+        yaw = orbitYaw + Math.sin(cineAngle * Math.PI / 180) * 55;
+        pitchBase = 77;
+      }
+
+      const camAzimuth = (currentBearing + 180 + yaw + 360) % 360;
+      const camCenter = offsetCoord(currentPos, camAzimuth, cameraDistanceMeters);
+      const viewBearing = (currentBearing + yaw + turnRate * 2.2 + 360) % 360;
+      const pitch = Math.max(20, Math.min(82, pitchBase + orbitPitchOffset));
+
+      if (duration === 0) {
+        map.jumpTo({
+          center: camCenter,
+          bearing: viewBearing,
+          pitch,
+          zoom: distanceToZoom(cameraDistanceMeters)
+        });
+      } else {
+        map.easeTo({
+          center: camCenter,
+          bearing: viewBearing,
+          pitch,
+          zoom: distanceToZoom(cameraDistanceMeters),
+          duration,
+          easing: t => t
+        });
+      }
+    }
+
+    function createStylizedCar() {
+      const group = new THREE.Group();
+
+      const bodyMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, metalness: 0.78, roughness: 0.2 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.72, 4.7), bodyMat);
+      body.position.y = 0.56;
+      group.add(body);
+
+      const cabinMat = new THREE.MeshStandardMaterial({ color: 0x090d16, metalness: 0.94, roughness: 0.08 });
+      const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.66, 2.45), cabinMat);
+      cabin.position.set(0, 1.16, -0.2);
+      group.add(cabin);
+
+      const wheelMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.8 });
+      const wheelGeo = new THREE.CylinderGeometry(0.39, 0.39, 0.29, 16);
+      wheelGeo.rotateZ(Math.PI / 2);
+      [[-1.08, 0.39, 1.38], [1.08, 0.39, 1.38], [-1.08, 0.39, -1.38], [1.08, 0.39, -1.38]].forEach(p => {
+        const w = new THREE.Mesh(wheelGeo, wheelMat);
+        w.position.set(...p);
+        group.add(w);
+      });
+
+      const headMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+      const hlL = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.18, 0.12), headMat);
+      hlL.position.set(-0.68, 0.66, 2.36);
+      const hlR = hlL.clone(); hlR.position.x = 0.68;
+      group.add(hlL, hlR);
+
+      const tailMat = new THREE.MeshBasicMaterial({ color: 0xff2a2a });
+      const tlL = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.2, 0.12), tailMat);
+      tlL.position.set(-0.68, 0.68, -2.36);
+      const tlR = tlL.clone(); tlR.position.x = 0.68;
+      group.add(tlL, tlR);
+
+      const beamMat = new THREE.MeshBasicMaterial({
+        color: 0xfef9c3, transparent: true, opacity: 0.0, side: THREE.DoubleSide, depthWrite: false
+      });
+      const beamGeo = new THREE.ConeGeometry(3.4, 20, 18, 1, true);
+      beamGeo.rotateX(-Math.PI / 2);
+      const beam = new THREE.Mesh(beamGeo, beamMat);
+      beam.position.set(0, 0.2, 12.2);
+      group.add(beam);
+      headlightMeshes.push(beam);
+
+      return group;
+    }
+
+    function add3DCarLayer() {
+      map.addLayer({
+        id: '3d-car-layer',
+        type: 'custom',
+        renderingMode: '3d',
+        onAdd(map, gl) {
+          this.camera = new THREE.Camera();
+          this.scene = new THREE.Scene();
+          this.scene.add(new THREE.AmbientLight(0xffffff, 0.95));
+          const dir = new THREE.DirectionalLight(0xffffff, 0.9);
+          dir.position.set(30, 80, 50).normalize();
+          this.scene.add(dir);
+
+          carGroup = createStylizedCar();
+          this.scene.add(carGroup);
+          this.map = map;
+          this.renderer = new THREE.WebGLRenderer({ canvas: map.getCanvas(), context: gl, antialias: true });
+          this.renderer.autoClear = false;
+        },
+        render(gl, matrix) {
+          const merc = mapboxgl.MercatorCoordinate.fromLngLat(currentPos, 0);
+          const scale = merc.meterInMercatorCoordinateUnits() * 1.45;
+
+          const rotX = new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(1, 0, 0), Math.PI / 2);
+          const rotY = new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(0, 1, 0), (-currentBearing * Math.PI) / 180 + Math.PI);
+          const rollZ = new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(0, 0, 1), THREE.MathUtils.clamp(-turnRate * 0.04, -0.16, 0.16));
+
+          const m = new THREE.Matrix4().fromArray(matrix);
+          const l = new THREE.Matrix4()
+            .makeTranslation(merc.x, merc.y, merc.z)
+            .scale(new THREE.Vector3(scale, -scale, scale))
+            .multiply(rotX)
+            .multiply(rotY)
+            .multiply(rollZ);
+
+          this.camera.projectionMatrix = m.multiply(l);
+          this.renderer.resetState();
+          this.renderer.render(this.scene, this.camera);
+          this.map.triggerRepaint();
+        }
+      });
+    }
+
+    function setupRouteLayer() {
+      map.addSource('route', {
+        type: 'geojson',
+        data: { type: 'Feature', geometry: { type: 'LineString', coordinates: [] } }
+      });
+      map.addLayer({
+        id: 'route-line',
+        type: 'line',
+        source: 'route',
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: { 'line-color': '#22c55e', 'line-width': 11, 'line-opacity': 0.92, 'line-emissive-strength': 1 }
+      });
+    }
+
+    async function searchAndRoute() {
+      const q = document.getElementById('dest-input').value.trim();
+      if (!q) return;
+
+      const geoRes = await fetch(`https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(q)}.json?proximity=${currentPos[0]},${currentPos[1]}&limit=1&access_token=${MAPBOX_TOKEN}`);
+      const geoData = await geoRes.json();
+      if (!geoData.features?.length) return alert('Hedef bulunamadı.');
+
+      const destCoords = geoData.features[0].center;
+      if (destMarker) destMarker.remove();
+      destMarker = new mapboxgl.Marker({ color: '#ef4444' }).setLngLat(destCoords).addTo(map);
+
+      const dirRes = await fetch(`https://api.mapbox.com/directions/v5/mapbox/driving/${currentPos[0]},${currentPos[1]};${destCoords[0]},${destCoords[1]}?geometries=geojson&overview=full&access_token=${MAPBOX_TOKEN}`);
+      const dirData = await dirRes.json();
+      if (!dirData.routes?.length) return alert('Rota hesaplanamadı.');
+
+      const route = dirData.routes[0];
+      routeCoords = route.geometry.coordinates;
+      routeStepIndex = 0;
+
+      map.getSource('route').setData({ type: 'Feature', geometry: route.geometry });
+      document.getElementById('route-time').textContent = `${Math.max(1, Math.round(route.duration / 60))} dk`;
+      document.getElementById('route-dist').textContent = `${(route.distance / 1000).toFixed(1)} km`;
+      document.getElementById('route-card').style.display = 'flex';
+      document.getElementById('btn-clear-route').style.display = 'inline-block';
+
+      const bounds = new mapboxgl.LngLatBounds();
+      routeCoords.forEach(c => bounds.extend(c));
+      map.fitBounds(bounds, { padding: 90, pitch: 55, duration: 1100 });
+    }
+
+    function clearRoute() {
+      routeCoords = [];
+      if (simInterval) toggleSimulation();
+      if (destMarker) destMarker.remove();
+      map.getSource('route').setData({ type: 'Feature', geometry: { type: 'LineString', coordinates: [] } });
+      document.getElementById('route-card').style.display = 'none';
+      document.getElementById('btn-clear-route').style.display = 'none';
+      document.getElementById('dest-input').value = '';
+    }
+
+    function calcBearing(a, b) {
+      const toRad = d => d * Math.PI / 180, toDeg = r => r * 180 / Math.PI;
+      const dLng = toRad(b[0] - a[0]);
+      const y = Math.sin(dLng) * Math.cos(toRad(b[1]));
+      const x = Math.cos(toRad(a[1])) * Math.sin(toRad(b[1])) - Math.sin(toRad(a[1])) * Math.cos(toRad(b[1])) * Math.cos(dLng);
+      return (toDeg(Math.atan2(y, x)) + 360) % 360;
+    }
+
+    function setLight(preset, btn) {
+      if (!map) return;
+      lightMode = preset;
+      map.setConfigProperty('basemap', 'lightPreset', preset);
+      btn.parentElement.querySelectorAll('.btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+
+      const op = preset === 'night' ? 0.42 : preset === 'dusk' ? 0.2 : 0.0;
+      headlightMeshes.forEach(m => m.material.opacity = op);
+      document.getElementById('vignette').style.opacity = preset === 'night' ? '1' : '0.72';
+    }
+
+    function toggleSimulation() {
+      const btn = document.getElementById('btn-sim');
+      if (simInterval) {
+        clearInterval(simInterval); simInterval = null;
+        turnRate = 0; currentSpeedKmh = 0;
+        btn.classList.remove('active'); btn.textContent = '▶ Sürüş';
+        document.getElementById('speed').textContent = '0';
+        return;
+      }
+      if (gpsWatchId) toggleGPS();
+      btn.classList.add('active'); btn.textContent = '⏹ Durdur';
+
+      simInterval = setInterval(() => {
+        let nextBearing = currentBearing;
+        if (routeCoords.length > 1) {
+          if (routeStepIndex >= routeCoords.length - 1) { toggleSimulation(); return; }
+          const next = routeCoords[routeStepIndex + 1];
+          nextBearing = calcBearing(currentPos, next);
+          currentPos = next;
+          routeStepIndex++;
+          currentSpeedKmh = 68;
+        } else {
+          nextBearing = (currentBearing + 1.4) % 360;
+          const rad = nextBearing * Math.PI / 180;
+          currentPos = [currentPos[0] + Math.sin(rad) * 0.00016, currentPos[1] + Math.cos(rad) * 0.00016];
+          currentSpeedKmh = 62;
+        }
+
+        if (!compassActive) {
+          applyHeading(nextBearing, 0.85);
+        } else {
+          updateCompassUI(currentBearing);
+        }
+
+        document.getElementById('speed').textContent = currentSpeedKmh;
+        applyCameraFrame(210);
+      }, 220);
+    }
+
+    function toggleGPS() {
+      const btn = document.getElementById('btn-gps');
+      if (gpsWatchId) {
+        navigator.geolocation.clearWatch(gpsWatchId); gpsWatchId = null;
+        btn.classList.remove('active'); btn.textContent = '📍 GPS';
+        currentSpeedKmh = 0; document.getElementById('speed').textContent = '0';
+        return;
+      }
+      if (!navigator.geolocation) return alert('GPS desteklenmiyor.');
+      if (simInterval) toggleSimulation();
+      btn.classList.add('active'); btn.textContent = '📡 Aktif';
+
+      gpsWatchId = navigator.geolocation.watchPosition(pos => {
+        const { longitude, latitude, heading, speed } = pos.coords;
+        currentPos = [longitude, latitude];
+        currentSpeedKmh = speed ? Math.round(speed * 3.6) : 0;
+
+        if (!compassActive && heading !== null && !isNaN(heading)) {
+          applyHeading(heading, 0.75);
+        }
+
+        document.getElementById('speed').textContent = currentSpeedKmh;
+        applyCameraFrame(360);
+      }, err => { alert('GPS Hatası: ' + err.message); toggleGPS(); }, { enableHighAccuracy: true, maximumAge: 1000 });
+    }
+
+    function drawRadar() {
+      const canvas = document.getElementById('radar-canvas');
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width, h = canvas.height, cx = w / 2, cy = h / 2, r = w / 2 - 4;
+
+      ctx.clearRect(0, 0, w, h);
+      ctx.save();
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.clip();
+
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
+      ctx.lineWidth = 2;
+      [0.35, 0.7].forEach(f => { ctx.beginPath(); ctx.arc(cx, cy, r * f, 0, Math.PI * 2); ctx.stroke(); });
+
+      if (routeCoords.length > 1) {
+        const rot = (-currentBearing * Math.PI) / 180;
+        ctx.strokeStyle = '#22c55e';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        routeCoords.slice(routeStepIndex, routeStepIndex + 120).forEach((pt, idx) => {
+          const dx = (pt[0] - currentPos[0]) * 95000;
+          const dy = -(pt[1] - currentPos[1]) * 95000;
+          const rx = cx + dx * Math.cos(rot) - dy * Math.sin(rot);
+          const ry = cy + dx * Math.sin(rot) + dy * Math.cos(rot);
+          if (idx === 0) ctx.moveTo(rx, ry); else ctx.lineTo(rx, ry);
+        });
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 16);
+      ctx.lineTo(cx + 12, cy + 14);
+      ctx.lineTo(cx, cy + 8);
+      ctx.lineTo(cx - 12, cy + 14);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.restore();
+      requestAnimationFrame(drawRadar);
+    }
+
+    initMap();
+  </script>
+</body>
+</html>
